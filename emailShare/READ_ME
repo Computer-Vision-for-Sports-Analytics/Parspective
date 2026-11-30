@@ -1,33 +1,77 @@
 Author Max Beaty:
 
-I created two python files (ShareScreen and ShareService)
+Commands to run the email share
 
-ShareScreen: Builds the screen interface that allows the customer to enter their email in
-There are some checks in there to make sure that it is an email being entered in.
-It will send when selected send or for Keyboard (enter) 
-There is also a skip feature that just removes the page.
+The two Email files:
+EmailShareScreen
+EmailShareService
 
-[IMPORTANT]Flet is imported and needs to be installed before testing.
-the cmd to install is : python3 -m pip install flet
+The EmailShareScreen:
+configures the Flet insterface does some error checking
 
-ShareService is built to interact with the api. it opens and upload the stats and the video
-there is some error checking for instance if the stats/video were unable to be opened or if the there it freezes.
-ShareService was built to test and to later deploy. Mock can be set to True when testing or False when it actually needs to pull files from the API
-I tried to comment as best I could the things that needed to be changed for Prod
+TheEmailShareService:
+The client side configuraring
+With the SHARE_PATH and API_KEY
+ShareError is a custom exception the UI can catch and turn into a msg
+load_stats(path) reads JSON and returns as a dictionary
+_post does the Network work builds the URL and adds the API key header if one is set. Also handles timeouts
 
-[THE ULTIMATE TEST]
-To go a step further with my testing I found a precoded api that I went through and tailored it to work with this project. I had "putt.api" folder containing api.py. I then created a key using resend.com and used my local pc as an acting server by running:
+"Something to note is that the API key may need to be change to work on someone else's computer"
 
-[CMD_to_run]
-export RESEND_API_KEY="what the Key was"
-python3 -m uvicorn api:app --reload --port 8000
+the appRouterModule probably needs a name change ultimatly what this does is build the Gmail SMTP so that the email can be sent to any email
 
-on the the Email_forwarding_Feature I set I ran 
-python3 main.py
+Setup Instructions:
+python -m venv .venv
 
-After this I entered in my email to the interface that was created in ShareScreen and then recieved an email.
+# activate it
+source .venv/bin/activate  
 
-[side_note]:
-Also to mention I added two example files in the ShareService "putt_stats.json" and "putt.mp4" these were just used to test if I could recieve them in the email.
+# macOS / Linux
+.venv\Scripts\activate           # Windows
 
-The email that came through after the test contained what was expected!
+Client side (Terminal 1):
+pip install -U flet requests
+#upgrade if prompted
+
+Server side (Terminal 2):
+
+pip install fastapi "uvicorn[standard]" python-multipart imageio-ffmpeg
+
+# macOS / Linux
+export SMTP_USER="parspective.app@gmail.com"
+export SMTP_PASSWORD="your-16-char-app-password"
+
+# Windows (PowerShell)
+$env:SMTP_USER="parspective.app@gmail.com"
+$env:SMTP_PASSWORD="your-16-char-app-password"
+
+server(terminal 2)
+
+uvicorn app.main:app --reload
+
+visit the api link/health to make sure its running
+
+Terminal 1(client)
+python3 main.py 
+this is emailShare/main.py
+
+Python 3.12.2 is what i used to run
+
+Something to note terminal 1 is ran from emailShare dir
+
+terminal 2 is ran from 
+server dir
+
+layout: 
+server/
+  app/
+    __init__.py          # empty file
+    main.py              # the FastAPI entry point
+    apiRouterModule.py   # the first file you shared
+
+client/
+  EmailShareService.py
+  EmailShareScreen.py
+  test_app.py            # the last file with main(page)
+  putt_stats.json
+  putt.mp4
