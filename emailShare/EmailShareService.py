@@ -3,14 +3,14 @@ import json
 import requests
 import logging
 import os
-
+import mimetypes
 log = logging.getLogger(__name__)
 
 USE_MOCK = False #this will be false when api is ready
-API_URL = "http:example"# api link go here after api is ready
+API_URL = os.getenv("PARSPECTIVE_API_URL", "http://127.0.0.1:8000")# api link go here after api is ready
 SHARE_PATH = "/share"
 #SHARE_PATH = "/post"   
-# API_KEY = "..."  #loaded from config 
+API_KEY =os.getenv("PARSPECTIVE_API_KEY", "")
 
 class ShareError(Exception): 
     """Raised when sharing fails after all retries."""
@@ -23,13 +23,20 @@ def load_stats(path: str) -> dict: #loads stats from json where the Parspective 
 
 #func takes in email, stats and video path and posts to the api
 def _post(email:str, stats:dict, video_path:str): #-> None optional
+    filename=os.path.basename(video_path) or "capture.mp4"
+    content_type=mimetypes.guess_type(filename)[0] or "video/mp4"
+    url = f"{API_URL.rstrip('/')}/{SHARE_PATH.lstrip('/')}"
+
+    headers={}
+    if API_KEY: #optional for if the api key i configured
+        headers["x-api-key"] = API_KEY # this is for when we have the API key in prod
+    
     with open(video_path, 'rb') as f: #opens the video path
         r= requests.post( #sends the api's HTTPS post request
-            f"{API_URL}{SHARE_PATH}", #access the api to share
-        #   headers={"x-api-key": API_KEY}, # this is for when we have the API key in prod
-            data={"email": email, "stats": json.dumps(stats)}, #holds the text fields and turns dict  in to a json string
-            files={"video": ("putt.mp4", f, "video/mp4")}, #putt.mp4 will have to be changed to the video name. with video mp4 the api knows to look for a video
-            # video mp4 content type
+            url,
+            headers=headers or None,
+            data={"email": email, "stats": json.dumps(stats)},
+            files={"video": (filename, f, content_type)},
             timeout=(10, 120), #(connect timeout, read timeout)
         )
     print(r.status_code, r.text[:500])
