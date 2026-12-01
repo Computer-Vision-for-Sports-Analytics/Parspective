@@ -1,12 +1,12 @@
 # this uses Gmail smtp instead of a verified domain
 
 
-#import base64 #this is used in resend 
+# import base64 #this is used in resend
 import json
 import logging
+import mimetypes
 import os
 import re
-import mimetypes
 import shutil
 import smtplib
 import subprocess
@@ -16,33 +16,34 @@ from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
-
-#import resend not needed if using gmail smtp
+# import resend not needed if using gmail smtp
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 
 log = logging.getLogger(__name__)
 
-#resend.api_key = os.getenv("RESEND_API_KEY", "") #only for resend
-#FROM_EMAIL = os.getenv("RESEND_FROM", "onboarding@resend.dev")
-#MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024  # keep below Resend's 40MB payload limit after base64
+# resend.api_key = os.getenv("RESEND_API_KEY", "") #only for resend
+# FROM_EMAIL = os.getenv("RESEND_FROM", "onboarding@resend.dev")
+# MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024  # keep below Resend's 40MB payload limit after base64
 
-EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$") #email format check (an @ somthing a dot and at least 2 char) does not prove the email exists
+EMAIL_RE = re.compile(
+    r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$"
+)  # email format check (an @ somthing a dot and at least 2 char) does not prove the email exists
 UPLOAD_DIR = Path(os.getenv("PARSPECTIVE_UPLOAD_DIR", "/tmp/parspective_uploads"))
 
-#credentials are not hardcoded
-SMTP_USER = os.getenv("SMTP_USER", "")          # parspective.app@gmail.com
+# credentials are not hardcoded
+SMTP_USER = os.getenv("SMTP_USER", "")  # parspective.app@gmail.com
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")  # the app password
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # Gmail's 25 MB limit applies after base64 (~33% overhead)
 
-router = APIRouter() #creates a group of routes that the main app includes
+router = APIRouter()  # creates a group of routes that the main app includes
 
 # !! this is if using Resend.com which needs a domain
-#def send_capture_email(
+# def send_capture_email(
 #    to_email: str,
 #    stats: dict,
 #    display_filename: str,
 #    saved_video_path: Path,
-#) -> None:
+# ) -> None:
 #    if not resend.api_key:
 #        log.error("RESEND_API_KEY is not set; skipping email to %s", to_email)
 #        return
@@ -71,16 +72,19 @@ router = APIRouter() #creates a group of routes that the main app includes
 #    except Exception:
 #        log.exception("Failed to send capture email to %s", to_email)
 
-#finds an ffmpeg binary. First tries imageio_ffmpeg
-# A pip package that bundles ffmpeg,  if not installed goes back to ffmpeg 
+
+# finds an ffmpeg binary. First tries imageio_ffmpeg
+# A pip package that bundles ffmpeg,  if not installed goes back to ffmpeg
 def _ffmpeg_path() -> str | None:
     try:
         import imageio_ffmpeg
+
         return imageio_ffmpeg.get_ffmpeg_exe()
     except ImportError:
         return shutil.which("ffmpeg")
 
-#Reencodes a video too large and compresses it to make sure the video is sent even if too big
+
+# Reencodes a video too large and compresses it to make sure the video is sent even if too big
 def shrink_video(src: Path, max_bytes: int) -> Path | None:
     """Re-encode to 720p H.264. Returns the new file, or None if it fails or is still too big."""
     ffmpeg = _ffmpeg_path()
@@ -91,9 +95,25 @@ def shrink_video(src: Path, max_bytes: int) -> Path | None:
     out = Path(tempfile.gettempdir()) / f"small_{uuid4().hex}.mp4"
     try:
         subprocess.run(
-            [ffmpeg, "-y", "-i", str(src), "-vcodec", "libx264", "-crf", "28",
-             "-preset", "veryfast", "-vf", "scale=-2:720", "-an", str(out)],
-            check=True, capture_output=True, timeout=120,
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(src),
+                "-vcodec",
+                "libx264",
+                "-crf",
+                "28",
+                "-preset",
+                "veryfast",
+                "-vf",
+                "scale=-2:720",
+                "-an",
+                str(out),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=120,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         log.exception("ffmpeg compression failed")
@@ -104,12 +124,14 @@ def shrink_video(src: Path, max_bytes: int) -> Path | None:
         return out
     out.unlink(missing_ok=True)
     return None
-#this is the core func that runs in the background after the HTTp response has gone out
+
+
+# this is the core func that runs in the background after the HTTp response has gone out
 #
 def send_capture_email(to_email, stats, display_filename, saved_video_path: Path):
     temp_path = None
     try:
-        if not SMTP_USER or not SMTP_PASSWORD: #crediental checking
+        if not SMTP_USER or not SMTP_PASSWORD:  # crediental checking
             log.error("SMTP credentials not set; skipping email to %s", to_email)
             return
 
@@ -122,12 +144,12 @@ def send_capture_email(to_email, stats, display_filename, saved_video_path: Path
             else:
                 temp_path = shrink_video(saved_video_path, MAX_ATTACHMENT_BYTES)
                 attach_path = temp_path
-        #build the body: the stats are printed JSON. 
+        # build the body: the stats are printed JSON.
         # if a video existed vbut couldnt be attached a msg lets the recipiant know
         body = f"Here are your capture stats:\n\n{json.dumps(stats, indent=2)}"
         if has_video and attach_path is None:
             body += "\n\n(Your video was too large to attach to this email.)"
-    # attaches video 
+        # attaches video
         msg = EmailMessage()
         msg["From"] = f"Parspective <{SMTP_USER}>"
         msg["To"] = to_email
@@ -136,13 +158,17 @@ def send_capture_email(to_email, stats, display_filename, saved_video_path: Path
 
         if attach_path:
             # a compressed file is always .mp4, so name it accordingly
-            attach_name = display_filename if attach_path == saved_video_path \
+            attach_name = (
+                display_filename
+                if attach_path == saved_video_path
                 else f"{Path(display_filename).stem}.mp4"
+            )
             ctype = mimetypes.guess_type(attach_name)[0] or "video/mp4"
             maintype, subtype = ctype.split("/", 1)
             msg.add_attachment(
                 attach_path.read_bytes(),
-                maintype=maintype, subtype=subtype,
+                maintype=maintype,
+                subtype=subtype,
                 filename=attach_name,
             )
 
@@ -156,7 +182,9 @@ def send_capture_email(to_email, stats, display_filename, saved_video_path: Path
         saved_video_path.unlink(missing_ok=True)
         if temp_path:
             temp_path.unlink(missing_ok=True)
-# this is the HTTP endpoint 
+
+
+# this is the HTTP endpoint
 @router.post("/share")
 async def share(
     background_tasks: BackgroundTasks,

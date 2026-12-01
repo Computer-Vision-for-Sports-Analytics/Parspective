@@ -108,7 +108,7 @@ Until the server and app are built, the analysis core is run from the command li
  │   │ Metric              │ Story    │ Status              │    │
  │   ├─────────────────────┼──────────┼─────────────────────┤    │
  │   │ Tempo               │ US 06    │ [built]             │    │
- │   │ Shoulder tilt       │ US 05    │ [planned]           │    │
+ │   │ Shoulder tilt       │ US 05    │ [built]             │    │
  │   │ Stroke length ratio │ —        │ [planned]           │    │
  │   │ Head movement       │ Iter. 3  │ [planned]           │    │
  │   │ Combined score      │ US 04    │ [planned] (0–100)   │    │

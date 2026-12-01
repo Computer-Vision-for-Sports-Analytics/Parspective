@@ -8,17 +8,20 @@ There is no web or mobile code in this package, so it can be tested on its own.
 pip install -e ".[dev]"
 python ../scripts/download_models.py          # fetches the MediaPipe pose model
 python -m parspective analyze putt.mp4 --hand right   # -> results/putt/result.json + overlay.mp4
+python -m parspective record --hand right             # webcam: record, analyze, open the overlay
 pytest
 ```
 
-The command prints a tempo report for every stroke in the video, plus a consistency verdict when there are two or more strokes. Record several putts in a row to get that verdict. Options:
+`record` waits until your whole body is in view, counts down 3 seconds, records (`--seconds 12` for longer), then runs the same analysis on the recording and opens the overlay video.
+
+One run reports tempo and shoulder tilt for every stroke in the video, plus a consistency verdict when there are two or more strokes. Record several putts in a row to get that verdict. Options:
 
 | Option | What it does |
 |--------|-------------|
 | `--hand right\|left` | Golfer's handedness (default `right`) |
 | `--out-dir DIR` | Folder for `result.json` and `overlay.mp4` (default `results/<video name>/`) |
 | `--out file.json` | Write the result JSON here instead (schema in `parspective/result.py`) |
-| `--overlay file.mp4` | Write the H.264 overlay (skeleton, current phase, tempo per stroke) here instead |
+| `--overlay file.mp4` | Write the H.264 overlay (skeleton, current phase, tempo, shoulder tilt) here instead |
 | `--no-overlay` | Skip the overlay video (faster) |
 | `--landmarks-csv lm.csv` | Write raw per-frame landmarks |
 | `--config my.yaml` | Use a different `metrics.yaml` |
@@ -36,7 +39,7 @@ print(result.tempo_summary.message)
 | `pose.py` | Video → MediaPipe landmarks per frame (with real frame timestamps) |
 | `trajectory.py` | Landmarks → clean, smoothed hand position along the target line |
 | `phases.py` | Hand trajectory → address / takeaway / top / impact / finish per stroke |
-| `metrics.py` | Phases → tempo per stroke and consistency across strokes |
+| `metrics.py` | Phases + landmarks → tempo and shoulder tilt per stroke, and summaries across strokes |
 | `result.py` | Result JSON schema (pydantic) |
 | `pipeline.py` | Wires it together (`analyze`, `analyze_pose`) |
 | `overlay.py`, `cli.py` | Overlay video, command line |

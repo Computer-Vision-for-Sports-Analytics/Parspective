@@ -105,9 +105,14 @@ def make_sequence(
     noise_sw: float = 0.0,
     seed: int = 0,
     jitter_ms: float = 0.0,
+    tilt_deg=None,
     **timing,
 ) -> tuple[PoseSequence, list[StrokeTruth]]:
-    """Fake MediaPipe output for the given strokes, sampled at ``fps``."""
+    """Fake MediaPipe output for the given strokes, sampled at ``fps``.
+
+    ``tilt_deg``: optional function of time (ms array) giving the true shoulder tilt in
+    degrees (+ = lead shoulder lower). Shoulders are level when it's omitted.
+    """
     position, duration, truths = stroke_position(strokes, **timing)
     rng = np.random.default_rng(seed)
     ts = np.arange(0.0, duration, 1000.0 / fps)
@@ -124,6 +129,14 @@ def make_sequence(
     lms[:, :, 0] = X0
     lms[:, LEFT_SHOULDER, 0] = X0 + SHOULDER_WIDTH / 2
     lms[:, RIGHT_SHOULDER, 0] = X0 - SHOULDER_WIDTH / 2
+    if tilt_deg is not None:
+        # Lead shoulder lower = larger image y. Work in pixels so the angle is exact.
+        # The lead shoulder is the left one for a right-handed golfer, the right one otherwise.
+        theta = np.radians(np.asarray(tilt_deg(ts), dtype=float))
+        dy = np.tan(theta) * SHOULDER_WIDTH * 1920 / 1080  # normalized y, left minus right
+        sign = 1.0 if hand == "right" else -1.0
+        lms[:, LEFT_SHOULDER, 1] = 0.5 + sign * dy / 2
+        lms[:, RIGHT_SHOULDER, 1] = 0.5 - sign * dy / 2
     lms[:, LEFT_WRIST, 0] = x_hands + 0.005
     lms[:, RIGHT_WRIST, 0] = x_hands - 0.005
     seq = PoseSequence(

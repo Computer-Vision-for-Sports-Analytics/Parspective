@@ -25,7 +25,7 @@
 | Head movement | Iteration 3 groundwork | shoulder widths | face-on (lateral only) | provisional |
 | Combined score | US 04 | 0–100 | — | **placeholder** |
 
-_Shoulder tilt, stroke length ratio, head movement and the combined score are defined in later phases._
+_Stroke length ratio, head movement and the combined score are defined in later phases._
 
 ### Stroke phases
 Code: [`analysis/parspective/phases.py`](../analysis/parspective/phases.py). A video can contain several strokes; each one is detected separately. Every speed threshold is a fraction of **that stroke's own peak speed**, so the rules work for short and long putts.
@@ -63,6 +63,32 @@ Code: [`analysis/parspective/metrics.py`](../analysis/parspective/metrics.py).
 - The 10% takeaway threshold starts the clock slightly after the hands first move: about 3% of the backswing on a smooth stroke. This lowers the ratio by about 0.06 at 2:1. The bias is the same for every stroke, so it doesn't affect consistency, but it does matter when comparing with Parspective (SP 02).
 - On synthetic strokes with realistic landmark noise, the ratio error averages about 0.07.
 - On the sample video (29.5 fps), the lite and full models give ratios that differ by about 0.04 on average and by up to 0.1 on a single stroke. Treat differences between strokes smaller than about 0.1 as noise. **Record at 60 fps or more** where possible. Below `tempo.low_fps_warning` (50 fps) the result carries a warning.
+
+### Shoulder tilt (US 05)
+Code: [`analysis/parspective/metrics.py`](../analysis/parspective/metrics.py). It's computed in the same run as tempo, from the same pose data, so no second MediaPipe pass is needed. The definition comes from Vadin's original `shoulder_tilt.py`.
+
+**Tilt** is the angle of the line from the right shoulder to the left shoulder (landmarks 12 and 11) from horizontal, in degrees.
+- **Measured in pixels.** Normalized coordinates are multiplied by the frame width and height first, so the angle isn't distorted on non-square video.
+- **Signed:** `+` means the **lead shoulder is lower** (the left shoulder for a right-handed golfer), for either hand.
+- **Cleaned like the hand signal:** frames where either shoulder's visibility is below `signal.min_visibility` count as missing, gaps are filled, and the series is smoothed with the same Savitzky–Golay filter. Vadin's script used a running average instead, which lags slightly, so it reads peaks about 0.5–1.5° lower.
+
+| Field (per stroke) | Definition |
+|-------|-----------|
+| `address_deg` | tilt at takeaway (the address posture) |
+| `top_deg`, `impact_deg` | tilt at the top and at impact |
+| `rock_deg` | `top_deg − address_deg`: how far the shoulders rocked in the backswing |
+| `change_deg` | `impact_deg − address_deg`: 0 means the shoulders returned to their address tilt |
+| `max_abs_deg` | largest \|tilt\| between takeaway and impact |
+| `rating` | `steady` if \|`change_deg`\| ≤ `shoulder_tilt.max_change_deg` (3°), else `shifted` |
+
+A stroke's tilt is `null`, with a warning, if the shoulders were lost for longer than `signal.max_gap_ms` between takeaway and impact.
+
+**Summary** (`shoulder_tilt_summary`), over the whole video:
+- mean and max \|tilt\|;
+- the share of the video at or above `shoulder_tilt.threshold_deg` (5°, Vadin's red/green threshold);
+- how many strokes were steady, with stats for `rock_deg` and `change_deg`.
+
+**Provisional.** Rocking the shoulders is the intended motion in a putting stroke, so we rate the *return* to the address tilt, not the size of the tilt. PUTTR+'s exact definition and target are open questions Q2 and Q5.
 
 ## What the face-on view cannot measure well
 _(Expanded in Phase 6, `docs/limitations.md`.)_

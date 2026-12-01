@@ -18,7 +18,7 @@ _post does the Network work builds the URL and adds the API key header if one is
 
 "Something to note is that the API key may need to be change to work on someone else's computer"
 
-the appRouterModule probably needs a name change ultimatly what this does is build the Gmail SMTP so that the email can be sent to any email
+server/app/share.py (renamed from apiRouterModule.py to follow Python's lowercase module naming) builds the Gmail SMTP so that the email can be sent to any email
 
 Setup Instructions:
 python -m venv .venv
@@ -67,7 +67,7 @@ server/
   app/
     __init__.py          # empty file
     main.py              # the FastAPI entry point
-    apiRouterModule.py   # the first file you shared
+    share.py             # the /share route: Gmail SMTP email of stats + video
 
 client/
   EmailShareService.py

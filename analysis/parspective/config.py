@@ -51,12 +51,18 @@ class TempoConfig(_Section):
     low_fps_warning: float = Field(50, ge=0)
 
 
+class ShoulderTiltConfig(_Section):
+    threshold_deg: float = Field(5.0, gt=0)
+    max_change_deg: float = Field(3.0, gt=0)
+
+
 class AnalysisConfig(_Section):
     config_version: int = 1
     pose: PoseConfig = PoseConfig()
     signal: SignalConfig = SignalConfig()
     phases: PhasesConfig = PhasesConfig()
     tempo: TempoConfig = TempoConfig()
+    shoulder_tilt: ShoulderTiltConfig = ShoulderTiltConfig()
 
 
 def default_config_path() -> Path:

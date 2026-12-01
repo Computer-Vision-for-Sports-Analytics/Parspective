@@ -111,3 +111,94 @@ def test_cli_help_lists_analyze():
     out = CliRunner().invoke(app, ["--help"])
     assert out.exit_code == 0
     assert "analyze" in out.output
+
+
+def test_tempo_and_shoulder_tilt_from_one_run():
+    import numpy as np
+
+    seq, _ = make_sequence(
+        [StrokeSpec(900, 450), StrokeSpec(900, 450)],
+        fps=60,
+        tilt_deg=lambda t: np.full_like(t, 4.0),
+    )
+    result = analyze_pose(seq, "right")
+    assert len(result.strokes) == 2
+    for s in result.strokes:
+        assert s.tempo.ratio == pytest.approx(2.0, abs=0.15)
+        assert s.shoulder_tilt.address_deg == pytest.approx(4.0, abs=0.1)
+        assert s.shoulder_tilt.change_deg == pytest.approx(0.0, abs=0.1)
+        assert s.shoulder_tilt.rating == "steady"
+    summary = result.shoulder_tilt_summary
+    assert summary.mean_abs_deg == pytest.approx(4.0, abs=0.1)
+    assert summary.over_threshold_pct == 0
+    assert summary.steady_count == 2
+    report = format_report(result)
+    assert "Shoulder tilt" in report
+    assert "steady" in report
+
+
+@pytest.mark.parametrize("hand", ["right", "left"])
+def test_shoulder_rock_is_positive_for_either_hand(hand):
+    import numpy as np
+
+    # The lead shoulder drops 6 degrees during the backswing and comes back by impact.
+    _, (truth,) = make_sequence([StrokeSpec(900, 450)], fps=60)
+    events = [0.0, truth.takeaway_ms, truth.top_ms, truth.impact_ms]
+    seq, _ = make_sequence(
+        [StrokeSpec(900, 450)],
+        fps=60,
+        hand=hand,
+        tilt_deg=lambda t: np.interp(t, events, [0.0, 0.0, 6.0, 0.0]),
+    )
+    tilt = analyze_pose(seq, hand).strokes[0].shoulder_tilt
+    assert tilt.rock_deg == pytest.approx(6.0, abs=1.0)
+    assert tilt.change_deg == pytest.approx(0.0, abs=1.0)
+    assert tilt.rating == "steady"
+
+
+def _fake_capture(video_path):
+    def capture(out, seconds, camera_index):
+        video_path.write_bytes(b"")
+        capture.args = (out, seconds, camera_index)
+        return video_path
+
+    return capture
+
+
+def test_cli_record_records_analyzes_and_opens(tmp_path, monkeypatch):
+    video = tmp_path / "my_putt.mp4"
+    capture = _fake_capture(video)
+    opened = []
+    monkeypatch.setattr("parspective.camera.ask_permission", lambda: True)
+    monkeypatch.setattr("parspective.camera.capture_putt", capture)
+    monkeypatch.setattr("parspective.pipeline.analyze", _fake_run([]))
+    monkeypatch.setattr("parspective.cli._open_file", opened.append)
+    monkeypatch.chdir(tmp_path)
+
+    out = CliRunner().invoke(
+        app, ["record", "--video", str(video), "--seconds", "12", "--camera", "1"]
+    )
+
+    assert out.exit_code == 0, out.output
+    assert capture.args == (video, 12.0, 1)
+    assert "Shoulder tilt" in out.output
+    assert (tmp_path / "results" / "my_putt" / "result.json").is_file()
+    assert opened == [Path("results") / "my_putt" / "overlay.mp4"]
+
+
+def test_cli_record_stops_without_permission(monkeypatch):
+    monkeypatch.setattr("parspective.camera.ask_permission", lambda: False)
+    out = CliRunner().invoke(app, ["record"])
+    assert out.exit_code == 0
+    assert "Nothing was recorded" in out.output
+
+
+def test_cli_record_quit_does_not_analyze(monkeypatch):
+    calls = []
+    monkeypatch.setattr("parspective.camera.ask_permission", lambda: True)
+    monkeypatch.setattr("parspective.camera.capture_putt", lambda *a: None)
+    monkeypatch.setattr("parspective.pipeline.analyze", _fake_run(calls))
+    out = CliRunner().invoke(app, ["record"])
+    assert out.exit_code == 0
+    assert "Quit" in out.output
+    assert calls == []

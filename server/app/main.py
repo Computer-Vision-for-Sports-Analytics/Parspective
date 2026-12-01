@@ -6,7 +6,7 @@ Run locally with: ``uvicorn app.main:app --reload`` from the ``server/`` directo
 
 from fastapi import FastAPI
 
-from .apiRouterModule import router as share_router
+from .share import router as share_router
 
 try:
     from parspective import SCHEMA_VERSION, __version__

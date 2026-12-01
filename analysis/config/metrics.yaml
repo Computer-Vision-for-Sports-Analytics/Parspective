@@ -55,3 +55,12 @@ tempo:
   consistency_max_ratio_sd: 0.15
   # Below this frame rate the result carries a timing-resolution warning.
   low_fps_warning: 50
+
+shoulder_tilt:
+  # Tilt = angle of the shoulder line from horizontal, + when the lead shoulder is lower.
+  # The overlay draws the shoulder line red at or above this tilt, green below it, and the
+  # summary reports the share of frames at or above it (US 05, Vadin's original 5 degrees).
+  threshold_deg: 5.0
+  # A stroke is "steady" if the shoulders return to within this many degrees of their
+  # address tilt at impact (Q5 target: 0 degrees of change).
+  max_change_deg: 3.0

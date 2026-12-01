@@ -8,7 +8,14 @@ import numpy as np
 
 from . import SCHEMA_VERSION, __version__
 from .config import AnalysisConfig, load_config
-from .metrics import stroke_tempo, tempo_summary, tempo_target
+from .metrics import (
+    shoulder_tilt_series,
+    shoulder_tilt_summary,
+    stroke_shoulder_tilt,
+    stroke_tempo,
+    tempo_summary,
+    tempo_target,
+)
 from .phases import StrokePhases, detect_strokes
 from .pose import PoseSequence
 from .result import (
@@ -52,6 +59,9 @@ def analyze_pose(
     frame_interval = float(np.median(np.diff(ts))) if len(ts) > 1 else None
 
     strokes: list[Stroke] = []
+    tilt = shoulder_tilt_series(seq, hand, config.signal)
+    if tilt is None and n_detected:
+        warnings.append("The shoulders couldn't be tracked, so shoulder tilt wasn't measured.")
     traj = build_trajectory(ts, seq.landmarks, hand, config.signal)
     if traj is None:
         warnings.append(
@@ -62,12 +72,19 @@ def analyze_pose(
         detection = detect_strokes(traj, config.phases)
         warnings.extend(detection.warnings)
         for i, s in enumerate(detection.strokes, start=1):
+            stroke_tilt = stroke_shoulder_tilt(s, tilt, config.shoulder_tilt) if tilt else None
+            if tilt and stroke_tilt is None:
+                warnings.append(
+                    f"Shoulder tilt for stroke {i} was skipped: the shoulders weren't tracked "
+                    f"for part of the stroke."
+                )
             strokes.append(
                 Stroke(
                     index=i,
                     phases=_phases_out(ts, s),
                     backswing_length_sw=round(s.backswing_length_sw, 3),
                     tempo=stroke_tempo(s, config.tempo),
+                    shoulder_tilt=stroke_tilt,
                 )
             )
 
@@ -101,6 +118,9 @@ def analyze_pose(
         strokes=strokes,
         tempo_summary=tempo_summary([s.tempo for s in strokes], config.tempo),
         tempo_target=tempo_target(config.tempo),
+        shoulder_tilt_summary=shoulder_tilt_summary(
+            tilt, [s.shoulder_tilt for s in strokes if s.shoulder_tilt], config.shoulder_tilt
+        ),
         warnings=warnings,
     )
 
@@ -113,7 +133,10 @@ def analyze(
     landmarks_csv: str | Path | None = None,
     model_path: str | Path | None = None,
 ) -> AnalysisResult:
-    """Analyze one putting video. Optionally writes an overlay video and a landmark CSV."""
+    """Analyze one putting video: tempo and shoulder tilt from a single pose pass.
+
+    Optionally writes an overlay video and a landmark CSV.
+    """
     from .pose import extract_pose, write_landmarks_csv
 
     config = config or load_config()
@@ -124,5 +147,6 @@ def analyze(
     if overlay_path:
         from .overlay import render_overlay
 
-        render_overlay(video_path, seq, result, overlay_path)
+        tilt = shoulder_tilt_series(seq, hand, config.signal)
+        render_overlay(video_path, seq, result, overlay_path, tilt=tilt)
     return result
