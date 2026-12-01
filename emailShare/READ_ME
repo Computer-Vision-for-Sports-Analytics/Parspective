@@ -47,7 +47,7 @@ $env:SMTP_PASSWORD="your-16-char-app-password"
 
 server(terminal 2)
 
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --env-file .env
 
 visit the api link/health to make sure its running
 
@@ -75,3 +75,26 @@ client/
   test_app.py            # the last file with main(page)
   putt_stats.json
   putt.mp4
+
+
+
+If you get an error or email doesnt send:
+first try
+# Terminal 1: API server (must be run from server/)
+cd Parspective/server
+source ../.venv/bin/activate
+uvicorn app.main:app --reload --env-file .env
+
+# Terminal 2: Flet client
+cd Parspective/emailShare
+source ../.venv/bin/activate
+python3 main.py
+
+Troubleshooting steps:
+Step1: 
+echo "$SMTP_USER"
+echo -n "$SMTP_PASSWORD" | wc -c
+"Should be 'Parspective.app@gmail.com' and '16'"
+
+Step 2: "unset SMTP_USER SMTP_PASSWORD
+uvicorn app.main:app --reload --env-file .env"
