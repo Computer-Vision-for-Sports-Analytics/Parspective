@@ -47,7 +47,7 @@ $env:SMTP_PASSWORD="your-16-char-app-password"
 
 server(terminal 2)
 
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --env-file .env
 
 visit the api link/health to make sure its running
 
