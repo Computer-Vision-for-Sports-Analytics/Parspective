@@ -21,6 +21,7 @@ from .pose import (
     PoseSequence,
 )
 from .result import AnalysisResult, Stroke
+from .smoothing import LandmarkSmoother
 
 # BGR colours
 _GREEN = (0, 200, 0)
@@ -168,6 +169,7 @@ def render_overlay(
         raise RuntimeError(f"Could not open video: {video_path}")
 
     writer = None
+    smoother = LandmarkSmoother(alpha=0.5)
     try:
         idx = 0
         while True:
@@ -189,13 +191,16 @@ def render_overlay(
                 writer.send(None)  # start the generator
             scale = frame.shape[0] / 1080
             if idx < seq.frame_count:
+
                 t_ms = float(seq.timestamps_ms[idx])
-                _draw_skeleton(frame, seq.landmarks[idx], scale)
+                smoothed_landmarks = smoother.smooth(seq.landmarks[idx])
+                _draw_skeleton(frame, smoothed_landmarks, scale)
                 if tilt is not None:
                     colour = _tilt_colour(result, tilt.at(t_ms))
-                    _draw_shoulder_line(frame, seq.landmarks[idx], colour, scale)
+                    _draw_shoulder_line(frame, smoothed_landmarks, colour, scale)
                 _draw_panel(frame, _hud_lines(result, t_ms), scale)
                 _draw_panel(frame, _tilt_lines(result, tilt, t_ms), scale, right=True)
+
             writer.send(np.ascontiguousarray(frame))
             idx += 1
     finally:
