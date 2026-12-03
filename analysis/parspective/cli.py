@@ -211,7 +211,10 @@ def _review(result: AnalysisResult, overlay: Path) -> None:
 @app.command()
 def record(
     hand: Annotated[HandOption, typer.Option(help="Golfer's handedness.")] = HandOption.right,
-    seconds: Annotated[float, typer.Option(help="How long to record.")] = 6.0,
+    seconds: Annotated[
+        float | None,
+        typer.Option(help="Stop after this long at most [default: when you leave your stance]"),
+    ] = None,
     camera: Annotated[int, typer.Option(help="Camera number (try 1 if 0 fails).")] = 0,
     video: Annotated[
         Path | None,
@@ -231,11 +234,12 @@ def record(
         Path | None, typer.Option(exists=True, dir_okay=False, help="Alternative metrics.yaml.")
     ] = None,
 ) -> None:
-    """Record a putt, analyze it, review it and email it: everything in one command.
+    """Record your putts, analyze, review and email them: everything in one command.
 
     Back into view: once your whole body is visible, a 3-second countdown starts on its
-    own, then it records. The results page then opens in your browser with the overlay video
-    and stats; click Next there to email them.
+    own, then it records. Putt as many times as you like; it stops when you get out of your
+    stance (your wrists come apart). The results page then opens in your browser with the
+    overlay video and stats; click Next there to email them.
     """
     from . import camera as cam
 
@@ -251,7 +255,7 @@ def record(
         typer.echo("Quit. Nothing was recorded.")
         raise typer.Exit()
 
-    typer.echo(f"Saved your putt to {saved}. Analyzing...\n")
+    typer.echo(f"Saved your putts to {saved}. Analyzing...\n")
     result, overlay = _analyze_and_report(
         saved, hand, out_dir, None, None, no_overlay, None, config, None
     )

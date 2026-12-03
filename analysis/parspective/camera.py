@@ -1,4 +1,4 @@
-"""PUTTR camera: record a putt with your laptop's webcam.
+"""PUTTR camera: record your putts with your laptop's webcam.
 
 User story: As a PUTTR user, I want to be able to allow the app to access my camera
 so that I can record the data from my putt.
@@ -6,35 +6,44 @@ so that I can record the data from my putt.
 Run it from the repo root:
     python -m parspective record --hand right             # record AND analyze, one command
     python analysis/parspective/camera.py                 # record only
-    python analysis/parspective/camera.py --seconds 12    # record longer, for several putts
+    python analysis/parspective/camera.py --seconds 30    # also stop after 30 s at most
 
 What happens:
   1. It asks you to allow camera access
   2. A preview window opens. Back into view until your whole body is visible: the screen
      tells you what it can't see yet (for example your feet).
   3. Once your whole body has been in view for a moment, a 3-second countdown starts on
-     its own, then it records (6 seconds by default). SPACE starts it manually; Q quits.
-  4. The video is saved to samples/my_putt.mp4, ready for the analysis:
+     its own, then it records. SPACE starts it manually; Q quits.
+  4. Putt as many times as you like. Recording stops when you get out of your stance, i.e.
+     your wrists come apart for a moment. SPACE or Q also stops it.
+  5. The video is saved to samples/my_putt.mp4, ready for the analysis:
          python -m parspective analyze samples/my_putt.mp4 --hand right
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_OUTPUT = PROJECT_ROOT / "samples" / "my_putt.mp4"
-# The fast "lite" pose model is plenty for checking that someone is in frame.
+# The fast "lite" pose model is plenty for checking that someone is in frame and in stance.
 DEFAULT_MODEL = PROJECT_ROOT / "analysis" / "models" / "pose_landmarker_lite.task"
 COUNTDOWN_SECONDS = 3
-RECORD_SECONDS = 6
 FULL_BODY_HOLD_SECONDS = 1.0  # in full view this long before the countdown starts
-WINDOW_NAME = "PUTTR camera (SPACE = start now, Q = quit)"
+WINDOW_NAME = "PUTTR camera (SPACE = start/stop, Q = quit)"
+
+# Stance = wrists close together. The distance is in shoulder widths, so it doesn't depend on
+# how far away the golfer is. In our sample putts it never goes above 0.5.
+WRISTS_APART_SW = 0.8
+STANCE_HOLD_SECONDS = 0.5  # wrists together this long = in stance
+RELEASE_HOLD_SECONDS = 1.0  # wrists apart this long = done (ignores a quick regrip)
 
 # Body parts that must be in view, as MediaPipe pose landmark indices.
 BODY_PARTS = {
@@ -83,7 +92,7 @@ class BodyDetector:
     """
 
     def __init__(self, model_path: Path = DEFAULT_MODEL):
-        import mediapipe as mp  # imported here: heavy, and only needed for auto-start
+        import mediapipe as mp  # imported here: heavy, and only needed for auto-start/stop
 
         if not Path(model_path).is_file():
             raise FileNotFoundError(
@@ -131,6 +140,60 @@ def missing_body_parts(
                 missing.append(part)
                 break
     return missing
+
+
+def wrists_together(
+    landmarks: list[tuple[float, float, float]] | None, width: int, height: int
+) -> bool | None:
+    """Whether the wrists are close together, as in a putting stance.
+
+    None means we can't tell (a wrist or shoulder is hidden). Nobody in view counts as apart.
+    """
+    if landmarks is None:
+        return False
+    if any(landmarks[i][2] < MIN_VISIBILITY for i in (11, 12, 15, 16)):
+        return None
+
+    def distance(a: int, b: int) -> float:
+        (xa, ya, _), (xb, yb, _) = landmarks[a], landmarks[b]
+        return math.hypot((xa - xb) * width, (ya - yb) * height)
+
+    return distance(15, 16) < WRISTS_APART_SW * distance(11, 12)
+
+
+class StanceTracker:
+    """Notices when the golfer takes their stance, and when they get out of it again.
+
+    Wrists that are apart before the first stance don't count, so there's no rush to get
+    into position once recording starts.
+    """
+
+    def __init__(
+        self,
+        stance_hold: float = STANCE_HOLD_SECONDS,
+        release_hold: float = RELEASE_HOLD_SECONDS,
+    ):
+        self.stance_hold = stance_hold
+        self.release_hold = release_hold
+        self.in_stance = False  # has taken a stance; stays True once it is
+        self.released = False  # got out of the stance: stop recording
+        self._together: bool | None = None
+        self._since = 0.0  # when the wrists last came together or apart
+
+    @property
+    def wrists_apart(self) -> bool:
+        """The wrists are apart after a stance, though maybe only for a quick regrip."""
+        return self.in_stance and self._together is False
+
+    def update(self, together: bool | None, now: float) -> None:
+        """Feed one observation. None (can't tell) keeps the last known state."""
+        if together is not None and together != self._together:
+            self._together, self._since = together, now
+        held = now - self._since
+        if self._together and held >= self.stance_hold:
+            self.in_stance = True
+        elif self.wrists_apart and held >= self.release_hold:
+            self.released = True
 
 
 # draw on a copy so the text never ends up in the saved video
@@ -192,12 +255,17 @@ def record_putt(
     camera,
     output_path: Path,
     countdown_seconds: float = COUNTDOWN_SECONDS,
-    record_seconds: float = RECORD_SECONDS,
+    record_seconds: float | None = None,
     show=show_frame,
     detector=None,
     hold_seconds: float = FULL_BODY_HOLD_SECONDS,
+    stance: StanceTracker | None = None,
 ) -> Path | None:
-    """Wait until the golfer is in full view, count down, then record and save the putt.
+    """Wait until the golfer is in full view, count down, then record and save the putts.
+
+    Recording goes on for any number of putts, until the golfer gets out of their stance,
+    SPACE or Q is pressed, or ``record_seconds`` (if given) is up. Without a detector the
+    stance can't be seen, so only the other two stop it.
 
     Returns the saved video's path, or None if the user pressed Q.
     """
@@ -217,40 +285,74 @@ def record_putt(
     elapsed = time.monotonic() - start
     fps = frames / elapsed if frames > 1 and elapsed > 0 else 30.0
 
-    # 3) Record.
+    # 3) Record until the golfer gets out of their stance. Pose detection runs on a background
+    #    thread, on the newest frame whenever it's free, so it doesn't hold up the recording:
+    #    dropped frames would make the saved video play too fast and spoil the tempo.
     output_path.parent.mkdir(parents=True, exist_ok=True)
     frame = read_frame(camera)
     height, width = frame.shape[:2]
+    stance = stance or StanceTracker()
+    worker = ThreadPoolExecutor(max_workers=1)
+    detection: Future | None = None
+    detection_time = 0.0
+    # Frames with the wrists apart wait here: written if the golfer was only regripping,
+    # dropped if they were done, so walking away isn't analyzed as part of a putt.
+    pending = []
     writer = cv2.VideoWriter(
         str(output_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height)
     )
     start = time.monotonic()
     try:
-        while (elapsed := time.monotonic() - start) < record_seconds:
-            writer.write(frame)
-            if show(frame, f"REC {elapsed:.1f}s", _RED) == ord("q"):
+        while record_seconds is None or time.monotonic() - start < record_seconds:
+            now = time.monotonic()
+            if detector is not None:
+                if detection is not None and detection.done():
+                    stance.update(
+                        wrists_together(detection.result(), width, height), detection_time
+                    )
+                    detection = None
+                    if stance.released:
+                        break
+                if detection is None:
+                    detection, detection_time = worker.submit(detector, frame), now
+
+            pending.append(frame)
+            if not stance.wrists_apart:
+                for waiting in pending:
+                    writer.write(waiting)
+                pending.clear()
+
+            if detector is None:
+                hint = "press SPACE to stop"
+            elif stance.in_stance:
+                hint = "take your hands apart to stop"
+            else:
+                hint = "take your stance"
+            if show(frame, f"REC {now - start:.1f}s - {hint}", _RED) in (ord("q"), ord(" ")):
                 break
             frame = read_frame(camera)
     finally:
+        worker.shutdown()  # waits for the last detection, so the detector is safe to close
         writer.release()
     return output_path
 
 
 def capture_putt(
     out: Path = DEFAULT_OUTPUT,
-    seconds: float = RECORD_SECONDS,
+    seconds: float | None = None,
     camera_index: int = 0,
     model: Path = DEFAULT_MODEL,
 ) -> Path | None:
-    """Open the webcam, wait for the whole body, count down and record.
+    """Open the webcam, wait for the whole body, count down and record until the golfer is done.
 
+    ``seconds`` is an optional time limit; see :func:`record_putt` for what else stops it.
     Returns the saved path, or None if the user quit. Raises RuntimeError if the camera
     can't be opened or stops sending video. Ask for permission before calling this.
     """
     try:
         detector = BodyDetector(model)
     except (FileNotFoundError, ImportError) as error:
-        print(f"Auto-start is off ({error}). Press SPACE to record instead.")
+        print(f"Auto-start and auto-stop are off ({error}). Press SPACE to start and stop.")
         detector = None
     try:
         camera = open_camera(camera_index)
@@ -265,17 +367,17 @@ def capture_putt(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Record a putt with your webcam.")
+    parser = argparse.ArgumentParser(description="Record your putts with your webcam.")
     parser.add_argument("--camera", type=int, default=0, help="camera number (default: 0)")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT, help="where to save the video")
     parser.add_argument(
         "--seconds",
         type=float,
-        default=RECORD_SECONDS,
-        help=f"how long to record (default: {RECORD_SECONDS})",
+        default=None,
+        help="stop after this long at most (default: no limit, stops when you leave your stance)",
     )
     parser.add_argument(
-        "--model", type=Path, default=DEFAULT_MODEL, help="pose model used for auto-start"
+        "--model", type=Path, default=DEFAULT_MODEL, help="pose model used for auto-start/stop"
     )
     args = parser.parse_args()
 
@@ -292,7 +394,7 @@ def main() -> int:
     if saved is None:
         print("Quit. Nothing was saved.")
     else:
-        print(f"Saved your putt to {saved}")
+        print(f"Saved your putts to {saved}")
         print(f"Analyze it with: python -m parspective analyze {args.out.as_posix()} --hand right")
     return 0
 

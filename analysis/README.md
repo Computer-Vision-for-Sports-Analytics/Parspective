@@ -12,7 +12,7 @@ python -m parspective record --hand right             # webcam: record, analyze,
 pytest
 ```
 
-`record` waits until your whole body is in view, counts down 3 seconds, records (`--seconds 12` for longer), then runs the same analysis on the recording. A results page opens in your browser with the overlay video and stats. Click **Next** to type an email address and send them, then **Finish** to end the program. To get the same page for a video you already have, use `analyze putt.mp4 --review`.
+`record` waits until your whole body is in view, counts down 3 seconds and records. Putt as many times as you like: it stops when you get out of your stance, meaning your wrists have been apart for a second (SPACE or Q also stops it, and `--seconds 30` sets a time limit). It then runs the same analysis on the recording. A results page opens in your browser with the overlay video and stats. Click **Next** to type an email address and send them, then **Finish** to end the program. To get the same page for a video you already have, use `analyze putt.mp4 --review`.
 
 The results page is in the server package (`pip install -e ../server`); without it, the overlay video just opens in your player. Emails go through the mail server if it's running (see [../emailShare/READ_ME](../emailShare/READ_ME)), otherwise they're sent directly using `SMTP_USER` and `SMTP_PASSWORD` from `server/.env`.
 
