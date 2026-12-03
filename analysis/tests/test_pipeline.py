@@ -1,6 +1,7 @@
 """Pipeline after pose extraction, result schema, config and CLI (no model needed)."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from synthetic import StrokeSpec, make_sequence
 from typer.testing import CliRunner
 
 import parspective
-from parspective.cli import app, format_report
+from parspective.cli import _review, app, format_report
 from parspective.config import AnalysisConfig, default_config_path, load_config
 from parspective.pipeline import analyze_pose
 from parspective.result import AnalysisResult
@@ -165,14 +166,14 @@ def _fake_capture(video_path):
     return capture
 
 
-def test_cli_record_records_analyzes_and_opens(tmp_path, monkeypatch):
+def test_cli_record_records_analyzes_and_reviews(tmp_path, monkeypatch):
     video = tmp_path / "my_putt.mp4"
     capture = _fake_capture(video)
-    opened = []
+    reviewed = []
     monkeypatch.setattr("parspective.camera.ask_permission", lambda: True)
     monkeypatch.setattr("parspective.camera.capture_putt", capture)
     monkeypatch.setattr("parspective.pipeline.analyze", _fake_run([]))
-    monkeypatch.setattr("parspective.cli._open_file", opened.append)
+    monkeypatch.setattr("parspective.cli._review", lambda *args: reviewed.append(args))
     monkeypatch.chdir(tmp_path)
 
     out = CliRunner().invoke(
@@ -183,7 +184,25 @@ def test_cli_record_records_analyzes_and_opens(tmp_path, monkeypatch):
     assert capture.args == (video, 12.0, 1)
     assert "Shoulder tilt" in out.output
     assert (tmp_path / "results" / "my_putt" / "result.json").is_file()
-    assert opened == [Path("results") / "my_putt" / "overlay.mp4"]
+    ((result, overlay),) = reviewed
+    assert len(result.strokes) == 1
+    assert overlay == Path("results") / "my_putt" / "overlay.mp4"
+
+
+def test_review_plays_the_video_when_the_server_is_not_installed(monkeypatch):
+    opened = []
+    monkeypatch.setitem(sys.modules, "app.review", None)  # makes the import fail
+    monkeypatch.setattr("parspective.cli._open_file", opened.append)
+    seq, _ = make_sequence([StrokeSpec(900, 450)], fps=60)
+    _review(analyze_pose(seq, "right"), Path("overlay.mp4"))
+    assert opened == [Path("overlay.mp4")]
+
+
+def test_cli_review_needs_the_overlay(tmp_path):
+    video = tmp_path / "putt.mp4"
+    video.write_bytes(b"")
+    out = CliRunner().invoke(app, ["analyze", str(video), "--review", "--no-overlay"])
+    assert out.exit_code == 2
 
 
 def test_cli_record_stops_without_permission(monkeypatch):

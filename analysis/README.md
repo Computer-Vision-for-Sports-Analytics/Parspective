@@ -8,11 +8,13 @@ There is no web or mobile code in this package, so it can be tested on its own.
 pip install -e ".[dev]"
 python ../scripts/download_models.py          # fetches the MediaPipe pose model
 python -m parspective analyze putt.mp4 --hand right   # -> results/putt/result.json + overlay.mp4
-python -m parspective record --hand right             # webcam: record, analyze, open the overlay
+python -m parspective record --hand right             # webcam: record, analyze, review, email
 pytest
 ```
 
-`record` waits until your whole body is in view, counts down 3 seconds, records (`--seconds 12` for longer), then runs the same analysis on the recording and opens the overlay video.
+`record` waits until your whole body is in view, counts down 3 seconds, records (`--seconds 12` for longer), then runs the same analysis on the recording. A results page opens in your browser with the overlay video and stats. Click **Next** to type an email address and send them, then **Finish** to end the program. To get the same page for a video you already have, use `analyze putt.mp4 --review`.
+
+The results page is in the server package (`pip install -e ../server`); without it, the overlay video just opens in your player. Emails go through the mail server if it's running (see [../emailShare/READ_ME](../emailShare/READ_ME)), otherwise they're sent directly using `SMTP_USER` and `SMTP_PASSWORD` from `server/.env`.
 
 One run reports tempo and shoulder tilt for every stroke in the video, plus a consistency verdict when there are two or more strokes. Record several putts in a row to get that verdict. Options:
 
@@ -23,6 +25,7 @@ One run reports tempo and shoulder tilt for every stroke in the video, plus a co
 | `--out file.json` | Write the result JSON here instead (schema in `parspective/result.py`) |
 | `--overlay file.mp4` | Write the H.264 overlay (skeleton, current phase, tempo, shoulder tilt) here instead |
 | `--no-overlay` | Skip the overlay video (faster) |
+| `--review` | Open the results page (video, stats, email) when done; `record` always does, unless `--no-open` |
 | `--landmarks-csv lm.csv` | Write raw per-frame landmarks |
 | `--config my.yaml` | Use a different `metrics.yaml` |
 

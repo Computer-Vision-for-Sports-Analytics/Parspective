@@ -1,6 +1,6 @@
 """Command-line interface.
 
-python -m parspective record --hand right             # record with the webcam + analyze
+python -m parspective record --hand right             # record, analyze, review, email
 python -m parspective analyze putt.mp4 --hand right   # analyze an existing video
 """
 
@@ -124,14 +124,21 @@ def analyze(
     model: Annotated[
         Path | None, typer.Option(exists=True, dir_okay=False, help="Explicit .task model file.")
     ] = None,
+    review: Annotated[
+        bool, typer.Option("--review", help="Then open the results page (video, stats, email).")
+    ] = False,
 ) -> None:
     """Analyze one putting video and report stroke tempo and shoulder tilt.
 
     By default the result JSON and overlay video are written to results/<video name>/.
     """
-    _analyze_and_report(
+    if review and no_overlay:
+        raise typer.BadParameter("--review needs the overlay video; drop --no-overlay.")
+    result, overlay_path = _analyze_and_report(
         video, hand, out_dir, out, overlay, no_overlay, landmarks_csv, config, model
     )
+    if review and overlay_path:
+        _review(result, overlay_path)
 
 
 def _analyze_and_report(
@@ -144,8 +151,11 @@ def _analyze_and_report(
     landmarks_csv: Path | None,
     config: Path | None,
     model: Path | None,
-) -> Path | None:
-    """Run the analysis, write the outputs and print the report. Returns the overlay path."""
+) -> tuple[AnalysisResult, Path | None]:
+    """Run the analysis, write the outputs and print the report.
+
+    Returns the result and the overlay path (None if the overlay was skipped).
+    """
     from .pipeline import analyze as run
 
     out_dir = out_dir or Path("results") / video.stem
@@ -168,7 +178,7 @@ def _analyze_and_report(
     typer.echo(f"\nResult JSON: {out}")
     if overlay:
         typer.echo(f"Overlay video: {overlay}")
-    return overlay
+    return result, overlay
 
 
 def _open_file(path: Path) -> None:
@@ -180,6 +190,22 @@ def _open_file(path: Path) -> None:
         os.startfile(path)  # noqa: S606
     else:
         subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(path)], check=False)
+
+
+def _review(result: AnalysisResult, overlay: Path) -> None:
+    """Open the results page: watch the overlay, see the stats, then email them.
+
+    The page lives in the server package, which this one doesn't depend on. Without it,
+    just play the overlay video.
+    """
+    try:
+        from app.review import serve_review
+    except ImportError as error:
+        typer.echo(f"\nResults page unavailable ({error}). Opening the video instead.")
+        typer.echo('To get it, run this from the repo root: pip install -e "./server"')
+        _open_file(overlay)
+        return
+    serve_review(result, format_report(result), overlay)
 
 
 @app.command()
@@ -199,16 +225,17 @@ def record(
         bool, typer.Option("--no-overlay", help="Skip the overlay video (faster).")
     ] = False,
     no_open: Annotated[
-        bool, typer.Option("--no-open", help="Don't open the overlay video when done.")
+        bool, typer.Option("--no-open", help="Don't open the results page when done.")
     ] = False,
     config: Annotated[
         Path | None, typer.Option(exists=True, dir_okay=False, help="Alternative metrics.yaml.")
     ] = None,
 ) -> None:
-    """Record a putt with the webcam, then analyze it: everything in one command.
+    """Record a putt, analyze it, review it and email it: everything in one command.
 
     Back into view: once your whole body is visible, a 3-second countdown starts on its
-    own, then it records. Tempo and shoulder tilt are reported and the overlay video opens.
+    own, then it records. The results page then opens in your browser with the overlay video
+    and stats; click Next there to email them.
     """
     from . import camera as cam
 
@@ -225,9 +252,11 @@ def record(
         raise typer.Exit()
 
     typer.echo(f"Saved your putt to {saved}. Analyzing...\n")
-    overlay = _analyze_and_report(saved, hand, out_dir, None, None, no_overlay, None, config, None)
+    result, overlay = _analyze_and_report(
+        saved, hand, out_dir, None, None, no_overlay, None, config, None
+    )
     if overlay and not no_open:
-        _open_file(overlay)
+        _review(result, overlay)
 
 
 if __name__ == "__main__":

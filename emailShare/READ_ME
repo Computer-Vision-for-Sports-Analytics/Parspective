@@ -2,6 +2,10 @@ Author Max Beaty:
 
 Commands to run the email share
 
+NOTE: python -m parspective record (from the repo root) now has its own email screen in the
+browser, after the results. It sends through the server below (terminal 2) if it is running,
+so the Flet client (terminal 1) is only needed to test this screen on its own.
+
 The two Email files:
 EmailShareScreen
 EmailShareService

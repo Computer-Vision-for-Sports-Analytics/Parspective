@@ -30,9 +30,8 @@ EMAIL_RE = re.compile(
 )  # email format check (an @ somthing a dot and at least 2 char) does not prove the email exists
 UPLOAD_DIR = Path(os.getenv("PARSPECTIVE_UPLOAD_DIR", "/tmp/parspective_uploads"))
 
-# credentials are not hardcoded
-SMTP_USER = os.getenv("SMTP_USER", "")  # parspective.app@gmail.com
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")  # the app password
+# credentials are not hardcoded: see smtp_credentials()
+# SMTP_USER is parspective.app@gmail.com, SMTP_PASSWORD is the app password
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # Gmail's 25 MB limit applies after base64 (~33% overhead)
 
 router = APIRouter()  # creates a group of routes that the main app includes
@@ -126,32 +125,40 @@ def shrink_video(src: Path, max_bytes: int) -> Path | None:
     return None
 
 
-# this is the core func that runs in the background after the HTTp response has gone out
-#
-def send_capture_email(to_email, stats, display_filename, saved_video_path: Path):
+class EmailNotConfiguredError(RuntimeError):
+    """SMTP_USER / SMTP_PASSWORD are not set."""
+
+
+def smtp_credentials() -> tuple[str, str]:
+    """Gmail address and app password. Read on each call so a .env file can be loaded first."""
+    return os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASSWORD", "")
+
+
+# builds the email and sends it. Raises if it can't be sent, and never deletes video_path
+def deliver_capture_email(
+    to_email: str, body: str, display_filename: str, video_path: Path
+) -> None:
+    user, password = smtp_credentials()
+    if not user or not password:  # crediental checking
+        raise EmailNotConfiguredError("SMTP_USER and SMTP_PASSWORD are not set")
+
     temp_path = None
     try:
-        if not SMTP_USER or not SMTP_PASSWORD:  # crediental checking
-            log.error("SMTP credentials not set; skipping email to %s", to_email)
-            return
-
         # Decide what (if anything) to attach
         attach_path = None
-        has_video = saved_video_path.exists()
+        has_video = video_path.exists()
         if has_video:
-            if saved_video_path.stat().st_size <= MAX_ATTACHMENT_BYTES:
-                attach_path = saved_video_path
+            if video_path.stat().st_size <= MAX_ATTACHMENT_BYTES:
+                attach_path = video_path
             else:
-                temp_path = shrink_video(saved_video_path, MAX_ATTACHMENT_BYTES)
+                temp_path = shrink_video(video_path, MAX_ATTACHMENT_BYTES)
                 attach_path = temp_path
-        # build the body: the stats are printed JSON.
         # if a video existed vbut couldnt be attached a msg lets the recipiant know
-        body = f"Here are your capture stats:\n\n{json.dumps(stats, indent=2)}"
         if has_video and attach_path is None:
             body += "\n\n(Your video was too large to attach to this email.)"
         # attaches video
         msg = EmailMessage()
-        msg["From"] = f"Parspective <{SMTP_USER}>"
+        msg["From"] = f"Parspective <{user}>"
         msg["To"] = to_email
         msg["Subject"] = f"Your Parspective Capture — {display_filename}"
         msg.set_content(body)
@@ -160,7 +167,7 @@ def send_capture_email(to_email, stats, display_filename, saved_video_path: Path
             # a compressed file is always .mp4, so name it accordingly
             attach_name = (
                 display_filename
-                if attach_path == saved_video_path
+                if attach_path == video_path
                 else f"{Path(display_filename).stem}.mp4"
             )
             ctype = mimetypes.guess_type(attach_name)[0] or "video/mp4"
@@ -173,15 +180,28 @@ def send_capture_email(to_email, stats, display_filename, saved_video_path: Path
             )
 
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=120) as smtp:
-            smtp.login(SMTP_USER, SMTP_PASSWORD)
+            smtp.login(user, password)
             smtp.send_message(msg)
         log.info("Sent capture email to %s", to_email)
+    finally:
+        if temp_path:
+            temp_path.unlink(missing_ok=True)
+
+
+# this is the core func that runs in the background after the HTTp response has gone out
+def send_capture_email(
+    to_email, stats, display_filename, saved_video_path: Path, report: str | None = None
+):
+    try:
+        # build the body: the readable report if there is one, else the stats as printed JSON.
+        body = f"Here are your capture stats:\n\n{report or json.dumps(stats, indent=2)}"
+        deliver_capture_email(to_email, body, display_filename, saved_video_path)
+    except EmailNotConfiguredError:
+        log.error("SMTP credentials not set; skipping email to %s", to_email)
     except Exception:
         log.exception("Failed to send capture email to %s", to_email)
     finally:
         saved_video_path.unlink(missing_ok=True)
-        if temp_path:
-            temp_path.unlink(missing_ok=True)
 
 
 # this is the HTTP endpoint
@@ -191,6 +211,7 @@ async def share(
     email: Annotated[str, Form()],
     stats: Annotated[str, Form()],
     video: Annotated[UploadFile, File()],
+    report: Annotated[str | None, Form()] = None,
 ) -> dict:
     cleaned_email = email.strip()
     if not EMAIL_RE.match(cleaned_email):
@@ -219,6 +240,7 @@ async def share(
         parsed_stats,
         display_filename,
         saved_path,
+        report,
     )
 
     return {
